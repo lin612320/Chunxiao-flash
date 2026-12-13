@@ -20,8 +20,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "host": "http://127.0.0.1:11434",
         "primary": "chunxiao-main:3b",
         "fast": "chunxiao-fast:1b",
-        "timeout_seconds": 60,
+        "timeout_seconds": 120,
         "temperature": 0.2,
+        "num_ctx": 4096,
+        "num_gpu": 0,
     },
     "rag": {
         "enabled": True,
