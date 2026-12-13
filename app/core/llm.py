@@ -59,6 +59,17 @@ class OllamaClient:
         self.model = model or cfg.get("model.primary", "qwen2.5:3b")
         self.timeout = cfg.get("model.timeout_seconds", 120)
         self.temperature = cfg.get("model.temperature", 0.2)
+        self.num_ctx = cfg.get("model.num_ctx", 4096)
+        self.num_gpu = cfg.get("model.num_gpu", 0)
+
+    def _options(self) -> Dict[str, Any]:
+        """统一推理参数：本机为 CPU 推理，必须显式禁用 GPU 并限制上下文，
+        否则 qwen2.5:3b 在 Intel 核显环境下会以 exit status 5 加载失败。"""
+        return {
+            "temperature": self.temperature,
+            "num_gpu": self.num_gpu,
+            "num_ctx": self.num_ctx,
+        }
 
     def available(self) -> bool:
         try:
@@ -82,7 +93,7 @@ class OllamaClient:
             "system": system,
             "stream": False,
             "format": "json",
-            "options": {"temperature": self.temperature},
+            "options": self._options(),
         }
         req = urllib.request.Request(
             f"{self.host}/api/generate",
@@ -139,7 +150,7 @@ class OllamaClient:
             "model": self.model,
             "messages": msgs,
             "stream": False,
-            "options": {"temperature": self.temperature},
+            "options": self._options(),
         }
         if tools:
             payload["tools"] = tools
@@ -177,7 +188,7 @@ class OllamaClient:
             "model": self.model,
             "messages": msgs,
             "stream": True,
-            "options": {"temperature": self.temperature},
+            "options": self._options(),
         }
         req = urllib.request.Request(
             f"{self.host}/api/chat",
