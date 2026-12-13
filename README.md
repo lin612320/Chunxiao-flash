@@ -37,6 +37,7 @@
 
 | 你想做什么 | 运行哪个脚本 |
 |---|---|
+| **启动本地模型运行时**（CPU 模式，先运行这个） | `scripts\start-ollama.bat` |
 | **打开桌面端**（对话窗口 + 巡检 + 工具） | `scripts\start.bat` |
 | **启动 API 服务**（接入 harness） | `scripts\start-api.bat` |
 | **无人值守后台巡检** | `scripts\start-daemon.bat` |
@@ -121,10 +122,16 @@ ollama pull qwen2.5:0.5b    :: 极速，约 400MB
 
 模型在这里的职责：理解复杂症状、选择工具、生成自然语言回复。**它不直接执行危险操作**——工具参数由程序校验，L2/L3 需确认。
 
-模型存储可定向到 D 盘（避免占用 C 盘）：
-```bat
-setx OLLAMA_MODELS D:\Chunxiao-flash\models
+**本机已配置好**（无需重复操作）：运行时装在 `D:\Ollama`，两个模型存于 `D:\Chunxiao-flash\models`（共 2.2GB），CPU 模式运行。启动脚本 `scripts\start-ollama.bat` 已内置以下关键配置：
+
 ```
+OLLAMA_MODELS=D:\Chunxiao-flash\models   模型存 D 盘
+OLLAMA_NUM_GPU=0                         强制 CPU 推理
+OLLAMA_FLASH_ATTENTION=0                 禁用 Flash Attention
+OLLAMA_CONTEXT_LENGTH=4096               上下文长度
+```
+
+> 注意：本机 Intel Arc 核显环境下，若开启 Flash Attention，3B 模型加载会报 `exit status 5`。必须通过上面的脚本启动，不要直接双击 Ollama 快捷方式。
 
 ## 目录结构
 
