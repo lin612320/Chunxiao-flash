@@ -1,0 +1,28 @@
+# 运行时产物
+runtime/
+models/
+bin/
+logs/
+index/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+
+# 本地配置（含可能的路径/模型偏好）
+# config.json 保留示例模板，不忽略
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 打包产物
+dist/
+build/
+*.spec

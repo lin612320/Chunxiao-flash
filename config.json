@@ -1,0 +1,42 @@
+{
+  "daemon": {
+    "enabled": true,
+    "interval_seconds": 300,
+    "auto_fix_safe": true,
+    "startup_delay_seconds": 30,
+    "log_retention_days": 30
+  },
+  "model": {
+    "runtime": "ollama",
+    "host": "http://127.0.0.1:11434",
+    "primary": "qwen2.5:3b",
+    "fast": "qwen2.5:0.5b",
+    "timeout_seconds": 60,
+    "temperature": 0.2
+  },
+  "rag": {
+    "enabled": true,
+    "kb_dir": "kb",
+    "index_dir": "index",
+    "top_k": 4,
+    "min_score": 0.12,
+    "bm25_k1": 1.5,
+    "bm25_b": 0.75
+  },
+  "safety": {
+    "auto_levels": ["L1"],
+    "require_confirm": true,
+    "auto_whitelist": [
+      "flush_dns",
+      "restart_safe_service",
+      "clear_temp_files",
+      "release_renew_ip"
+    ],
+    "max_auto_fixes_per_run": 3,
+    "cooldown_minutes": 15
+  },
+  "notify": {
+    "desktop_toast": true,
+    "log_file": true
+  }
+}
