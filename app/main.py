@@ -6,7 +6,7 @@ import sys
 
 def main() -> int:
     args = sys.argv[1:]
-    if args and args[0] in ("patrol", "diagnose", "tools", "call", "daemon", "service", "status", "api"):
+    if args and args[0] in ("patrol", "diagnose", "tools", "call", "daemon", "service", "status", "api", "chat", "model"):
         from .cli import main as cli_main
         return cli_main()
     try:

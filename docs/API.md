@@ -4,9 +4,9 @@ Chunxiao-flash 提供 **OpenAI 兼容 API**，可以像接入 OpenAI 一样接�
 
 ## 启动 API 服务
 
-先确保本地模型运行时已启动（CPU 模式，模型在 D 盘）：
+先确保本地模型运行时已启动（llama.cpp，CPU 模式，模型在 D 盘）：
 ```bat
-scripts\start-ollama.bat
+scripts\start-model.bat
 ```
 
 再启动 API：
@@ -14,7 +14,8 @@ scripts\start-ollama.bat
 scripts\start-api.bat
 ```
 
-> 本机 Intel 核显环境下需在启动时设置 `OLLAMA_FLASH_ATTENTION=0`，否则 3B 模型加载会报 `exit status 5`。`start-ollama.bat` 已内置该配置。
+> `start-api.bat` 会先自动确保模型就绪，再起 API，所以直接双击它通常也够。
+> 模型后端是 llama-server（`127.0.0.1:8721`，OpenAI 兼容 `/v1`），由项目内的 `bin\llamacpp\` 提供，不再依赖 Ollama 的调度器。
 
 默认监听 `http://127.0.0.1:8000`。看到如下输出即成功：
 

@@ -55,7 +55,7 @@ class AgentReply:
 class Agent:
     def __init__(self, model: Optional[str] = None) -> None:
         self.cfg = get_config()
-        self.client = llm.OllamaClient(model)
+        self.client = llm.create_client(model)
         self.history: List[llm.ChatMessage] = []
         self.authorized_levels = {"L1"}  # 当前会话已授权的风险级别
 

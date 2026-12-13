@@ -214,8 +214,179 @@ class OllamaClient:
             yield "本地模型暂不可用。"
 
 
+class LlamaCppClient(OllamaClient):
+    """llama.cpp `llama-server` 后端（OpenAI 兼容 /v1/chat/completions）。
+
+    相比 Ollama，去掉了一层不可控的模型调度器：一个 llama-server 进程常驻、
+    模型常驻内存，请求直接前转。在 Intel 核显机器上不会出现 Ollama 拉起
+    llama-server 子进程立刻被误判失败（exit status 5）的问题。
+    """
+
+    def __init__(self, model: Optional[str] = None) -> None:
+        cfg = get_config()
+        self.host = cfg.get("model.llamacpp_host", "http://127.0.0.1:8721").rstrip("/")
+        self.model = model or cfg.get("model.primary", "chunxiao-flash")
+        self.timeout = cfg.get("model.timeout_seconds", 180)
+        self.temperature = cfg.get("model.temperature", 0.2)
+        self.num_ctx = cfg.get("model.num_ctx", 4096)
+        self.num_gpu = 0
+        self.max_tokens = cfg.get("model.max_tokens", 768)
+
+    # ------------------------------------------------------------ 连通性
+    def available(self) -> bool:
+        try:
+            with urllib.request.urlopen(f"{self.host}/health", timeout=3) as resp:
+                return resp.status == 200
+        except (urllib.error.URLError, OSError):
+            return False
+
+    def list_models(self) -> List[str]:
+        try:
+            with urllib.request.urlopen(f"{self.host}/v1/models", timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return [m.get("id", "") for m in data.get("data", []) if m.get("id")]
+        except (urllib.error.URLError, OSError, json.JSONDecodeError, KeyError):
+            return []
+
+    # ------------------------------------------------------------ 请求体
+    def _body(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]] = None,
+              stream: bool = False) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": stream,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        return payload
+
+    @staticmethod
+    def _to_openai(messages: List[ChatMessage], system: str = "") -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        if system:
+            out.append({"role": "system", "content": system})
+        for m in messages:
+            if m.role == "tool":
+                out.append({
+                    "role": "tool",
+                    "tool_call_id": m.tool_call_id or "call_0",
+                    "content": m.content or "",
+                })
+            elif m.role == "assistant" and m.tool_calls:
+                out.append({
+                    "role": "assistant",
+                    "content": m.content or "",
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                            },
+                        }
+                        for tc in m.tool_calls
+                    ],
+                })
+            else:
+                out.append({"role": m.role, "content": m.content or ""})
+        return out
+
+    def _post_json(self, payload: Dict[str, Any], timeout: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        req = urllib.request.Request(
+            f"{self.host}/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError) as exc:
+            log.warn("llm.llamacpp_failed", error=str(exc))
+            return None
+
+    # ------------------------------------------------------------ 对外接口
+    def generate(self, prompt: str, system: str = "") -> Optional[str]:
+        payload = self._body(self._to_openai([ChatMessage("user", prompt)], system))
+        data = self._post_json(payload)
+        if data is None:
+            return None
+        choices = data.get("choices") or []
+        if not choices:
+            return None
+        return (choices[0].get("message") or {}).get("content")
+
+    def chat(self, messages: List[ChatMessage], tools: Optional[List[Dict[str, Any]]] = None,
+             system: str = "") -> ChatResponse:
+        payload = self._body(self._to_openai(messages, system), tools)
+        data = self._post_json(payload)
+        if data is None:
+            return ChatResponse("本地模型暂不可用。规则引擎仍可独立处理已知故障。")
+
+        choices = data.get("choices") or []
+        if not choices:
+            return ChatResponse("本地模型返回空结果。规则引擎仍可独立处理已知故障。")
+        message = choices[0].get("message") or {}
+        content = message.get("content") or ""
+
+        tool_calls: List[ToolCall] = []
+        for i, tc in enumerate(message.get("tool_calls") or []):
+            fn = tc.get("function") or {}
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            tool_calls.append(ToolCall(
+                id=tc.get("id") or f"call_{i}",
+                name=fn.get("name", ""),
+                arguments=args if isinstance(args, dict) else {},
+            ))
+        return ChatResponse(content, tool_calls, True)
+
+    def chat_stream(self, messages: List[ChatMessage], system: str = "") -> Iterator[str]:
+        payload = self._body(self._to_openai(messages, system), stream=True)
+        req = urllib.request.Request(
+            f"{self.host}/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    chunk = line[5:].strip()
+                    if chunk == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(chunk)
+                    except json.JSONDecodeError:
+                        continue
+                    for choice in obj.get("choices") or []:
+                        piece = (choice.get("delta") or {}).get("content")
+                        if piece:
+                            yield piece
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            log.warn("llm.llamacpp_stream_failed", error=str(exc))
+            yield "本地模型暂不可用。"
+
+
+def create_client(model: Optional[str] = None) -> "OllamaClient":
+    """按配置选择模型后端。默认 llama.cpp，可切回 ollama。"""
+    runtime = str(get_config().get("model.runtime", "llamacpp")).lower()
+    if runtime == "ollama":
+        return OllamaClient(model)
+    return LlamaCppClient(model)
+
+
 def ollama_tools() -> List[Dict[str, Any]]:
-    """把内部工具注册表转成 Ollama function calling 格式。"""
+    """把内部工具注册表转成 function calling 格式（OpenAI / Ollama 通用）。"""
     definitions = []
     for t in TOOLS.values():
         properties = {}
@@ -269,7 +440,7 @@ def _extract_json(text: str) -> Optional[Dict[str, Any]]:
 
 def decide(symptom: str, context: str = "") -> Optional[ModelDecision]:
     """程序化意图识别（兼容旧接口），返回经过校验的决策。"""
-    client = OllamaClient()
+    client = create_client()
     if not client.available():
         log.info("llm.skip", reason="本地模型未就绪，规则引擎独立工作")
         return None

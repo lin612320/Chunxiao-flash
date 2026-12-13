@@ -29,33 +29,33 @@ if errorlevel 1 (
     echo [WARN] Some dependencies failed. Core rule engine still works.
 )
 
-echo [3/4] Checking Ollama...
-set OLLAMA_MODELS=D:\Chunxiao-flash\models
-set OLLAMA_IGPU_ENABLE=0
-set OLLAMA_NUM_GPU=0
-set OLLAMA_CONTEXT_LENGTH=4096
-set OLLAMA_FLASH_ATTENTION=0
-set OLLAMA_NUM_PARALLEL=1
-where ollama >nul 2>nul
-if errorlevel 1 (
-    if exist D:\Ollama\ollama.exe (
-        echo [INFO] Ollama found at D:\Ollama
-        D:\Ollama\ollama.exe pull qwen2.5:3b
-        D:\Ollama\ollama.exe pull qwen2.5:0.5b
-    ) else (
-        echo [INFO] Ollama not found. Rule engine works without it.
-        echo        Run scripts\install-ollama.bat to install, or install from https://ollama.com
-    )
+echo [3/4] Checking local model...
+if exist models\chunxiao-main.gguf (
+    echo [INFO] Model found: models\chunxiao-main.gguf
 ) else (
-    echo [INFO] Ollama found. Pulling local models...
-    ollama pull qwen2.5:3b
-    ollama pull qwen2.5:0.5b
+    echo [INFO] Model not found. Rule engine works without it, but chat needs a model.
+    echo        Download a GGUF model, for example:
+    echo          Qwen2.5-3B-Instruct-Q4_K_M.gguf  to  models\chunxiao-main.gguf
+    echo        Source: https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF
+    echo        Skip this to use the rule engine only.
 )
 
+echo [3/4] Checking llama.cpp runtime...
+if exist bin\llamacpp\llama-server.exe (
+    echo [INFO] llama-server found in bin\llamacpp
+) else (
+    echo [WARN] bin\llamacpp\llama-server.exe missing.
+    echo        Get it from https://github.com/ggml-org/llama.cpp/releases
+    echo        (Windows CPU build), then unzip into bin\llamacpp
+)
+
+echo [4/4] Done.
 echo.
 echo ============================================
-echo  Setup complete.
-echo  Start desktop UI : start.bat
-echo  Start daemon     : start-daemon.bat
+echo  Next steps
+echo  Start model      : scripts\start-model.bat
+echo  Desktop UI       : scripts\start.bat
+echo  OpenAI-like API  : scripts\start-api.bat
+echo  Unattended daemon: scripts\start-daemon.bat
 echo ============================================
 pause

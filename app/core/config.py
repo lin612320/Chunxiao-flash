@@ -16,14 +16,20 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "log_retention_days": 30,
     },
     "model": {
-        "runtime": "ollama",
-        "host": "http://127.0.0.1:11434",
-        "primary": "chunxiao-main:3b",
-        "fast": "chunxiao-fast:1b",
-        "timeout_seconds": 120,
+        "runtime": "llamacpp",                       # llamacpp | ollama
+        "llamacpp_host": "http://127.0.0.1:8721",    # 本地 llama-server（OpenAI 兼容 /v1）
+        "llamacpp_port": 8721,
+        "llamacpp_binary": "bin/llamacpp/llama-server.exe",
+        "llamacpp_model": "models/chunxiao-main.gguf",
+        "primary": "chunxiao-flash",
+        "fast": "chunxiao-flash",
+        "host": "http://127.0.0.1:11434",            # 回落 ollama 时使用
+        "timeout_seconds": 180,
         "temperature": 0.2,
         "num_ctx": 4096,
         "num_gpu": 0,
+        "threads": 0,                                # 0 = 按 CPU 核数自动
+        "max_tokens": 768,
     },
     "rag": {
         "enabled": True,

@@ -11,9 +11,9 @@
 - **OpenAI 兼容 API**：可作为本地模型接入 qoder、dsh、WorkBuddy 等任意 harness
 - **无人值守巡检**：后台定时巡检，已知故障自动修复
 
-架构 = **ReAct Agent + 规则引擎 + 工具注册表 + 本地小模型（Ollama）+ 离线 BM25 知识库**。
+架构 = **ReAct Agent + 规则引擎 + 工具注册表 + 本地小模型（llama.cpp）+ 离线 BM25 知识库**，既提供 OpenAI 兼容 HTTP API，也提供 **MCP 服务**直接挂进 WorkBuddy / Claude Desktop / Cursor。
 
-**模型和 Ollama 都是增强项，不是依赖项。** 没装模型时，规则引擎和知识库仍独立工作，已知故障照常自动修复，对话自动降级为知识库检索答复。
+**模型是增强项，不是依赖项。** 模型没装或没启动时，规则引擎和知识库仍独立工作，已知故障照常自动修复，对话自动降级为知识库检索答复。
 
 ## 核心设计：安全分级
 
@@ -37,9 +37,10 @@
 
 | 你想做什么 | 运行哪个脚本 |
 |---|---|
-| **启动本地模型运行时**（CPU 模式，先运行这个） | `scripts\start-ollama.bat` |
+| **启动本地模型运行时**（CPU 模式，先运行这个） | `scripts\start-model.bat` |
 | **打开桌面端**（对话窗口 + 巡检 + 工具） | `scripts\start.bat` |
 | **启动 API 服务**（接入 harness） | `scripts\start-api.bat` |
+| **接入 WorkBuddy / Claude Desktop（MCP）** | 见 [docs/MCP.md](docs/MCP.md) |
 | **无人值守后台巡检** | `scripts\start-daemon.bat` |
 | **命令行对话** | `scripts\cli.bat chat` |
 | **命令行巡检** | `scripts\cli.bat patrol` |
@@ -50,7 +51,7 @@
 
 - Windows 10/11
 - Python 3.10+（安装时勾选 Add to PATH）
-- 可选：Ollama + qwen2.5:3b（用于完整 Agent 对话和工具调用）
+- 可选：llama.cpp 运行时 + 一个 GGUF 模型（用于完整 Agent 对话和工具调用）
 
 ### 安装
 
@@ -114,24 +115,25 @@ API 端点：
 
 ## 本地模型（可选但推荐）
 
-安装 Ollama 后拉取模型：
+模型在这里只做三件事：理解复杂症状、选择工具、把结果讲成人话。**它不直接执行危险操作**——工具参数由程序校验，L2/L3 需确认。
+
+本机采用 **llama.cpp（llama-server）** 作为模型后端，而不是 Ollama 的调度器：
+
+- `bin\llamacpp\llama-server.exe`（CPU 运行时，45MB，已随项目放好）
+- `models\chunxiao-main.gguf`（Qwen2.5-3B-Instruct Q4_K_M，1.8GB，硬链接指向模型 blob，不额外占空间）
+- 常驻端口 `127.0.0.1:8721`，走 OpenAI 兼容 `/v1/chat/completions`，`--jinja` 开启原生 tool calling
+
+为什么不用 Ollama 的 serve：这台机器（Intel Arc 核显）上 Ollama 拉起 llama-server 子进程会以 `exit status 5` 立刻失败，而同样参数手动执行完全正常——是 Ollama 调度器的环境问题。直接托管一个常驻进程后，加载和推理都稳定了，顺带还省掉了模型反复加载的等待。
+
+启动 / 查看：
 ```bat
-ollama pull qwen2.5:3b      :: 主力，约 2GB
-ollama pull qwen2.5:0.5b    :: 极速，约 400MB
+scripts\start-model.bat          :: 启动（已在跑则复用）
+runtime\Scripts\python.exe -m app.core.llamacpp status
+runtime\Scripts\python.exe -m app.core.llamacpp stop
 ```
 
-模型在这里的职责：理解复杂症状、选择工具、生成自然语言回复。**它不直接执行危险操作**——工具参数由程序校验，L2/L3 需确认。
-
-**本机已配置好**（无需重复操作）：运行时装在 `D:\Ollama`，两个模型存于 `D:\Chunxiao-flash\models`（共 2.2GB），CPU 模式运行。启动脚本 `scripts\start-ollama.bat` 已内置以下关键配置：
-
-```
-OLLAMA_MODELS=D:\Chunxiao-flash\models   模型存 D 盘
-OLLAMA_NUM_GPU=0                         强制 CPU 推理
-OLLAMA_FLASH_ATTENTION=0                 禁用 Flash Attention
-OLLAMA_CONTEXT_LENGTH=4096               上下文长度
-```
-
-> 注意：本机 Intel Arc 核显环境下，若开启 Flash Attention，3B 模型加载会报 `exit status 5`。必须通过上面的脚本启动，不要直接双击 Ollama 快捷方式。
+想换模型：把任意 GGUF 放到 `models\chunxiao-main.gguf`，或改 `config.json` 的 `model.llamacpp_model`。
+想回到 Ollama：把 `config.json` 的 `model.runtime` 改成 `"ollama"`，`llm.py` 里两套客户端都保留着。
 
 ## 目录结构
 
@@ -144,16 +146,21 @@ Chunxiao-flash/
 │   │   ├── tools.py       # 工具注册表（分级命令）
 │   │   ├── rules.py       # 规则引擎（兜底核心）
 │   │   ├── rag.py         # BM25 离线检索
-│   │   ├── llm.py         # Ollama 客户端（tool calling）
+│   │   ├── llm.py         # 模型客户端（llama.cpp / Ollama 双后端，tool calling）
+│   │   ├── llamacpp.py    # llama-server 进程托管（启停、健康检查）
 │   │   ├── agent.py       # ReAct Agent 引擎
 │   │   ├── engine.py      # 巡检编排
 │   │   └── daemon.py      # 无人值守守护
 │   ├── api/server.py      # OpenAI 兼容 API 服务器
+│   ├── mcp_server.py      # MCP 服务（stdio，接入 WorkBuddy 等）
 │   ├── cli.py             # 命令行入口
 │   ├── desktop.py         # 桌面端（对话窗口）
 │   └── main.py            # 统一入口
 ├── kb/                    # 离线故障处置 SOP
-├── docs/API.md            # API 接入指南
+├── bin/llamacpp/          # llama.cpp CPU 运行时
+├── models/                # GGUF 本地模型
+├── docs/API.md            # OpenAI 兼容 API 接入指南
+├── docs/MCP.md            # MCP 接入指南（WorkBuddy / Claude / Cursor）
 ├── scripts/               # 启动与部署脚本
 ├── tests/                 # 单元测试
 └── config.json

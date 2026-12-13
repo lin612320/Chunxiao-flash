@@ -36,8 +36,8 @@ def test_agent_tool_loop():
         llm.ChatResponse("检查完成，DNS 正常。", []),
     ]
     agent = Agent()
-    with patch.object(llm.OllamaClient, "available", return_value=True), \
-         patch.object(llm.OllamaClient, "chat", side_effect=responses), \
+    with patch.object(llm.LlamaCppClient, "available", return_value=True), \
+         patch.object(llm.LlamaCppClient, "chat", side_effect=responses), \
          patch.object(Agent, "_execute_tool", return_value=ToolResult("dns_resolve", "READ", True, "DNS 正常")):
         reply = agent.chat("帮我看看网络")
 
@@ -57,8 +57,8 @@ def test_agent_l2_confirm():
     ]
     executed = []
     agent = Agent()
-    with patch.object(llm.OllamaClient, "available", return_value=True), \
-         patch.object(llm.OllamaClient, "chat", side_effect=responses), \
+    with patch.object(llm.LlamaCppClient, "available", return_value=True), \
+         patch.object(llm.LlamaCppClient, "chat", side_effect=responses), \
          patch.object(Agent, "_execute_tool", side_effect=lambda c: executed.append(c.name) or ToolResult(c.name, "L2", True, "ok")):
         reply = agent.chat("网络坏了")
 
@@ -71,7 +71,7 @@ def test_agent_l2_confirm():
 def test_agent_fallback():
     """模型不可用时降级到知识库。"""
     agent = Agent()
-    with patch.object(llm.OllamaClient, "available", return_value=False):
+    with patch.object(llm.LlamaCppClient, "available", return_value=False):
         reply = agent.chat("DNS 失败怎么办")
     assert not reply.model_used
     assert reply.text

@@ -67,7 +67,7 @@ def cmd_service(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    client = llm.OllamaClient()
+    client = llm.create_client()
     models = client.list_models()
     hits = rag.retrieve("网络 无法上网 DNS 故障")
     print(json.dumps({
@@ -84,6 +84,12 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_api(args: argparse.Namespace) -> int:
     from .api.server import run as api_run
     return api_run(args.host, args.port)
+
+
+def cmd_model(args: argparse.Namespace) -> int:
+    """本地模型运行时：start / stop / restart / status。"""
+    from .core import llamacpp
+    return llamacpp.main([args.action, "--wait", str(args.wait)])
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
@@ -151,6 +157,12 @@ def build_parser() -> argparse.ArgumentParser:
     pa.set_defaults(func=cmd_api)
 
     sub.add_parser("chat", help="进入命令行对话模式").set_defaults(func=cmd_chat)
+
+    pm = sub.add_parser("model", help="本地模型运行时（llama.cpp）")
+    pm.add_argument("action", nargs="?", default="status",
+                    choices=["start", "stop", "restart", "status"])
+    pm.add_argument("--wait", type=int, default=120)
+    pm.set_defaults(func=cmd_model)
     return p
 
 

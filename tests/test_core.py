@@ -116,7 +116,7 @@ def test_engine_l2_pending():
 
 def test_llm_degrade():
     """模型不可用时 decide 应返回 None 而非崩溃。"""
-    with patch("app.core.llm.OllamaClient.available", return_value=False):
+    with patch("app.core.llm.LlamaCppClient.available", return_value=False):
         result = llm_decide_safe("上网失败")
     assert result is None
     print("  [OK] 模型未就绪时优雅降级")

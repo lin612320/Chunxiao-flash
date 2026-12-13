@@ -76,7 +76,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(w)
 
         # 顶部状态栏
-        client = llm.OllamaClient()
+        client = llm.create_client()
         models = client.list_models()
         status = "● 模型就绪" if client.available() else "○ 模型未就绪（规则引擎仍可用）"
         self.chat_status = QLabel(f"{status}  |  模型: {', '.join(models) or '未安装'}")
@@ -279,7 +279,7 @@ class MainWindow(QMainWindow):
     def _build_settings_tab(self) -> None:
         w = QWidget()
         layout = QVBoxLayout(w)
-        client = llm.OllamaClient()
+        client = llm.create_client()
         status = "就绪" if client.available() else "未就绪（规则引擎仍可独立工作）"
         layout.addWidget(QLabel(f"本地模型：{status}"))
         layout.addWidget(QLabel(f"已安装模型：{', '.join(client.list_models()) or '无'}"))
