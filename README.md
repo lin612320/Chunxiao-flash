@@ -102,7 +102,7 @@ API Key:       chunxiao （任意非空字符串）
 Model:         chunxiao-flash
 ```
 
-模型 ID：`chunxiao-flash`（3B）/ `chunxiao-flash-fast`（1B）
+模型 ID：`chunxiao-flash` / `chunxiao-flash-fast`（当前都指向同一个 3B 模型，仅作别名）
 
 详细的 Qoder / dsh / WorkBuddy / Python / curl 配置示例见 **[docs/API.md](docs/API.md)**。
 
@@ -112,6 +112,24 @@ API 端点：
 - `GET /v1/chunxiao/tools`
 - `POST /v1/chunxiao/patrol`
 - `GET /health`
+
+### 关于「输入你好，却回了一堆任务总结」
+
+这是小模型接 harness 的典型症状：harness 会把整段 agent 系统提示词、全部历史、
+压缩摘要一起发过来（实测有 3.7 万 token 的请求），3B 模型要么被撑爆
+（`request exceeds the available context size`），要么顺着上下文续写、
+把提示词里的 `## Primary Request and Intent` 模板抄一遍。
+
+API 层做了三层防护，你不需要改 harness 配置：
+
+| 防护 | 做法 |
+|---|---|
+| 寒暄短路 | 末条消息是「你好 / 谢谢 / 你是谁」这类短句且无 `tools` → 丢掉全部上下文，只用人设回一句，约 1 秒 |
+| 上下文整形 | 系统提示词压到 3000 字符、历史压到 6000 token，规则加在 system 尾部 |
+| 跑偏重答 | 回复命中两条以上摘要模板特征 → 丢掉上下文重答一次 |
+
+带 `tools` 的请求不会被寒暄短路吃掉，工具调用照常返回 `tool_calls`。
+细节见 **[docs/API.md](docs/API.md) 的「上下文整形」一节**。
 
 ## 本地模型（可选但推荐）
 

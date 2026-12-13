@@ -96,6 +96,67 @@ def test_ollama_tools_schema():
     print(f"  [OK] 工具 schema {len(tools)} 个")
 
 
+def test_simple_chat_short_circuit():
+    """寒暄类问句应丢掉 harness 上下文，只带人设。"""
+    from app.api.server import simple_chat_messages
+
+    junk_sys = "你是 Agent。" + "## Pending Jobs\n" * 200
+    body = {
+        "messages": [
+            {"role": "system", "content": junk_sys},
+            {"role": "assistant", "content": "已记录上一轮排查。"},
+            {"role": "user", "content": "你好"},
+        ]
+    }
+    msgs = simple_chat_messages(body)
+    assert msgs is not None and len(msgs) == 2, msgs
+    assert msgs[0]["role"] == "system" and msgs[1]["content"] == "你好"
+    assert "你是 Agent" not in msgs[0]["content"], "harness 系统提示词不应被带进寒暄路径"
+
+    # 带 tools 的请求不能走寒暄路径，否则 agent 拿不到 tool_calls
+    assert simple_chat_messages({**body, "tools": [{"type": "function"}]}) is None
+    # 长问句也不算寒暄
+    assert simple_chat_messages({"messages": [{"role": "user", "content": "为什么网页打不开"}]}) is None
+    print("  [OK] 寒暄短路路径")
+
+
+def test_prepare_messages_compacts():
+    """超长系统提示词要压缩，历史要按预算裁剪，system 必须在最前。"""
+    from app.api.server import prepare_messages, SYSTEM_CHAR_CAP, ANSWER_RULES
+
+    huge = "规则说明。" * 3000  # ~15000 字符
+    messages = [{"role": "system", "content": huge}]
+    for i in range(30):
+        messages.append({"role": "user", "content": f"第{i}轮：" + "内容" * 400})
+        messages.append({"role": "assistant", "content": "好的"})
+    messages.append({"role": "user", "content": "最后一问"})
+
+    out = prepare_messages(messages, ctx=16384, max_tokens=768)
+    assert out[0]["role"] == "system"
+    assert len(out[0]["content"]) < SYSTEM_CHAR_CAP + 800, len(out[0]["content"])
+    assert ANSWER_RULES.strip()[-10:] in out[0]["content"], "回答规则必须在 system 尾部"
+    assert out[-1]["content"] == "最后一问", "最后一条用户消息必须保留"
+    assert len(out) < len(messages) + 1, "历史应被裁剪"
+
+    # 带 tools 时换工具规则
+    tool_out = prepare_messages(messages, ctx=16384, max_tokens=768, has_tools=True)
+    assert "工具规则" in tool_out[0]["content"]
+    print(f"  [OK] 上下文整形：{len(messages)} 条 → {len(out)} 条，system {len(out[0]['content'])} 字")
+
+
+def test_looks_degenerate():
+    from app.api.server import looks_degenerate
+
+    summary = (
+        "## Primary Request and Intent\n用户想修网络\n"
+        "## Pending Jobs\n检查 DNS\n## Critical Context\n无法上网"
+    )
+    assert looks_degenerate(summary) is True
+    assert looks_degenerate("你好！有什么可以帮你的？") is False
+    assert looks_degenerate("") is False
+    print("  [OK] 跑偏检测")
+
+
 if __name__ == "__main__":
     print("运行 Agent/API 测试：")
     test_trace_to_markdown()
@@ -104,4 +165,7 @@ if __name__ == "__main__":
     test_agent_fallback()
     test_reply_to_content()
     test_ollama_tools_schema()
+    test_simple_chat_short_circuit()
+    test_prepare_messages_compacts()
+    test_looks_degenerate()
     print("\n全部测试通过")
