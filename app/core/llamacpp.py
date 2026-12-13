@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -28,10 +29,64 @@ log = get_logger()
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
+# 端口不能写死：进程被杀后旧端口会留一堆 TIME_WAIT，直接重绑会 bind 失败
+# （llama-server 表现为 exit code 5 且没有任何日志）。所以启动时挑一个真正空闲的
+# 端口，把结果写进 runtime/model.port，所有内部客户端都读这个文件。
+PORT_FILE = ROOT / "runtime" / "model.port"
+
 
 def _resolve(path_str: str) -> Path:
     p = Path(path_str)
     return p if p.is_absolute() else (ROOT / p)
+
+
+def _port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def choose_port(preferred: int) -> int:
+    """优先用配置端口；被占住就换一个。"""
+    if _port_free(preferred):
+        return preferred
+    return _ephemeral_port()
+
+
+def _ephemeral_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))          # 让内核分配
+        return int(sock.getsockname()[1])
+
+
+def active_port() -> int:
+    """当前实际在用的模型端口（写死在配置文件里的只是首选值）。"""
+    try:
+        return int(PORT_FILE.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return int(get_config().get("model.llamacpp_port", 8721))
+
+
+def active_host() -> str:
+    return f"http://127.0.0.1:{active_port()}"
+
+
+def clean_env() -> Dict[str, str]:
+    """Windows 环境块里常同时存在 HTTPS_PROXY 与 https_proxy。
+
+    PowerShell 用大小写不敏感的字典装环境变量，遇到这种重复键直接抛
+    「已添加了具有相同键的项」，Start-Process 根本执行不了。这里丢掉小写重复项。
+    """
+    env: Dict[str, str] = {}
+    existing = {k.upper() for k in os.environ}
+    for key, value in os.environ.items():
+        if key.islower() and key.upper() in existing:
+            continue
+        env[key] = value
+    return env
 
 
 class LlamaRunner:
@@ -41,7 +96,8 @@ class LlamaRunner:
         self.cfg = cfg or get_config()
         self.binary = _resolve(str(self.cfg.get("model.llamacpp_binary", "bin/llama-server.exe")))
         self.model_path = _resolve(str(self.cfg.get("model.llamacpp_model", "models/chunxiao-main.gguf")))
-        self.port = int(self.cfg.get("model.llamacpp_port", 8721))
+        self.preferred_port = int(self.cfg.get("model.llamacpp_port", 8721))
+        self.port = active_port()
         self.host = f"http://127.0.0.1:{self.port}"
         self.ctx = int(self.cfg.get("model.num_ctx", 4096))
         self.threads = int(self.cfg.get("model.threads", 0)) or max(4, (os.cpu_count() or 8) - 4)
@@ -49,11 +105,20 @@ class LlamaRunner:
 
     # ------------------------------------------------------------ 状态
     def is_running(self) -> bool:
-        try:
-            with urllib.request.urlopen(f"{self.host}/health", timeout=2) as resp:
-                return resp.status == 200
-        except (urllib.error.URLError, OSError):
-            return False
+        seen = set()
+        for port in (self.port, active_port(), self.preferred_port):
+            if port in seen:
+                continue
+            seen.add(port)
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as resp:
+                    if resp.status == 200:
+                        self.port = port
+                        self.host = f"http://127.0.0.1:{port}"
+                        return True
+            except (urllib.error.URLError, OSError):
+                continue
+        return False
 
     def info(self) -> Dict[str, Any]:
         return {
@@ -97,32 +162,79 @@ class LlamaRunner:
             return False
 
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        plans = [choose_port(self.preferred_port)]
+        spare = _ephemeral_port()
+        if spare not in plans:
+            plans.append(spare)   # 首选端口刚死过（TIME_WAIT）时，换个端口再来一次
+
+        for index, port in enumerate(plans):
+            timeout = wait_seconds if index == 0 else min(wait_seconds, 30)
+            if self._launch(port, timeout):
+                return True
+        return False
+
+    def _launch(self, port: int, wait_seconds: int) -> bool:
+        self.port = port
+        self.host = f"http://127.0.0.1:{port}"
         cmd = self.command()
-        log.info("llamacpp.start", port=self.port, model=self.model_path.name)
+        log.info("llamacpp.start", port=port, model=self.model_path.name)
+
+        # 记下当前日志长度，失败时只回读这次尝试新写的内容
         try:
-            with open(self.log_path, "ab") as fh:
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=fh,
-                    stderr=subprocess.STDOUT,
-                    cwd=str(ROOT),
-                    creationflags=CREATE_NO_WINDOW,
-                )
-        except OSError as exc:
-            log.error("llamacpp.start_failed", error=str(exc))
+            offset = self.log_path.stat().st_size
+        except OSError:
+            offset = 0
+
+        proc = self._spawn(cmd)
+        if proc is None:
             return False
 
         deadline = time.time() + wait_seconds
         while time.time() < deadline:
             if self.is_running():
+                PORT_FILE.parent.mkdir(parents=True, exist_ok=True)
+                PORT_FILE.write_text(str(self.port), encoding="utf-8")
                 log.info("llamacpp.ready", port=self.port, pid=proc.pid)
                 return True
             if proc.poll() is not None:
-                log.error("llamacpp.exited", code=proc.returncode, log=str(self.log_path))
+                # 子进程自己退了：立刻失败，不留用户干等
+                tail = self._read_tail(offset, 400)
+                log.error("llamacpp.exited", code=proc.returncode,
+                          port=self.port, tail=tail)
                 return False
             time.sleep(0.7)
-        log.warn("llamacpp.timeout", seconds=wait_seconds)
+        log.warn("llamacpp.timeout", seconds=wait_seconds, port=self.port)
+        try:
+            proc.kill()
+        except OSError:
+            pass
         return False
+
+    def _read_tail(self, offset: int, limit: int) -> str:
+        try:
+            with open(self.log_path, "rb") as fh:
+                fh.seek(offset)
+                return fh.read()[-limit:].decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def _spawn(self, cmd: list):
+        """以干净环境启动 llama-server，输出并入 logs/llama-server.log。"""
+        flags = CREATE_NO_WINDOW
+        try:
+            with open(self.log_path, "ab") as fh:
+                return subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=fh,
+                    stderr=subprocess.STDOUT,
+                    cwd=str(ROOT),
+                    env=clean_env(),
+                    creationflags=flags,
+                )
+        except OSError as exc:
+            log.error("llamacpp.start_failed", error=str(exc))
+            return None
 
     def stop(self) -> bool:
         if sys.platform != "win32":
@@ -130,11 +242,16 @@ class LlamaRunner:
         try:
             script = (
                 "Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | "
-                "Where-Object { $_.CommandLine -like '*{port}*' } | "
+                "Where-Object { $_.CommandLine -like '*chunxiao-main.gguf*' } | "
                 "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
-            ).format(port=self.port)
+            )
             subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                           capture_output=True, timeout=30, creationflags=CREATE_NO_WINDOW)
+                           capture_output=True, timeout=30,
+                           creationflags=CREATE_NO_WINDOW, env=clean_env())
+            try:
+                PORT_FILE.unlink()
+            except OSError:
+                pass
             return True
         except (OSError, subprocess.SubprocessError) as exc:
             log.error("llamacpp.stop_failed", error=str(exc))

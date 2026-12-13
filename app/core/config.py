@@ -24,9 +24,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "primary": "chunxiao-flash",
         "fast": "chunxiao-flash",
         "host": "http://127.0.0.1:11434",            # 回落 ollama 时使用
-        "timeout_seconds": 180,
+        "timeout_seconds": 240,
         "temperature": 0.2,
-        "num_ctx": 16384,
+        "num_ctx": 8192,
         "num_gpu": 0,
         "threads": 0,                                # 0 = 按 CPU 核数自动
         "max_tokens": 768,
