@@ -1,21 +1,23 @@
 # Chunxiao-flash
 
-本地离线电脑自检修复系统。当电脑无法向云端大模型发送请求时，它在**完全不联网**的情况下运行，诊断并修复常见 Windows 故障。
+本地离线电脑自检修复 **Agent**。当电脑无法向云端大模型发送请求时，它在**完全不联网**的情况下运行，用自然语言和你对话，调用本机工具诊断并修复常见 Windows 故障。
 
 ## 它是什么
 
-不是一个聊天机器人，而是一个**能调用本机工具的运维代理**。架构是「规则引擎 + 工具调用 + 可选的本地小模型增强 + 离线知识库」：
+一个运行在本地的运维 Agent，具备四个能力：
 
-- **规则引擎**：确定性地从系统状态匹配已知故障，100% 可靠，不依赖任何模型
-- **工具层**：真实调用 `ipconfig`、`ping`、`nslookup`、`sc`、`sfc` 等本机命令完成诊断和修复
-- **本地模型**（可选）：通过 Ollama 运行 3B/1B 小模型，处理规则覆盖不了的复杂症状，输出结构化工具调用，参数由程序强校验
-- **离线 RAG**：纯 Python BM25 检索本地故障处置 SOP，零第三方依赖
+- **自然语言对话**：像正常 Agent 一样聊天，描述症状即可，无需记命令
+- **工具调用**：真实调用 `ipconfig`、`ping`、`nslookup`、`sc`、`sfc` 等本机命令，执行带符号轨迹（◉ 思考 / ⚙ 调用 / ✓ 成功 / ✗ 失败 / ⚠ 需确认 / ● 回答）
+- **OpenAI 兼容 API**：可作为本地模型接入 qoder、dsh、WorkBuddy 等任意 harness
+- **无人值守巡检**：后台定时巡检，已知故障自动修复
 
-**模型是增强项，不是依赖项。** 即使 Ollama 没装、模型文件缺失，规则引擎仍然独立工作，已知故障照常自动修复。
+架构 = **ReAct Agent + 规则引擎 + 工具注册表 + 本地小模型（Ollama）+ 离线 BM25 知识库**。
+
+**模型和 Ollama 都是增强项，不是依赖项。** 没装模型时，规则引擎和知识库仍独立工作，已知故障照常自动修复，对话自动降级为知识库检索答复。
 
 ## 核心设计：安全分级
 
-自动修复最怕"越修越坏"，所以所有工具强制分级：
+自动修复最怕"越修越坏"，所有工具强制分级：
 
 | 级别 | 含义 | 无人值守行为 | 示例 |
 |------|------|------------|------|
@@ -26,43 +28,20 @@
 
 补充安全措施：
 - 命令用列表传参，绝不 `shell=True`，杜绝命令注入
-- L2/L3 需显式 `--yes` 或桌面弹窗确认
+- L2/L3 需显式确认（桌面弹窗或 API 会话授权）
 - 参数强校验（如服务名必须匹配白名单正则）
 - 修复后自动复检，失败则记录并升级，不反复重试
 - 所有动作写入 `logs/` 审计日志
 
-## 功能
+## 功能入口
 
-- 无人值守定时巡检（网络/DNS/服务/磁盘/系统日志）
-- 开机自启（Windows 计划任务）
-- 桌面端图形界面 + 命令行双入口
-- 症状自然语言诊断
-- 工具直接调用（调试用）
-- 离线知识库检索
-
-## 目录结构
-
-```
-Chunxiao-flash/
-├── app/
-│   ├── core/
-│   │   ├── config.py      # 配置管理
-│   │   ├── logger.py      # 审计日志
-│   │   ├── tools.py       # 工具注册表（诊断/修复命令）
-│   │   ├── rules.py       # 规则引擎（兜底核心）
-│   │   ├── rag.py         # BM25 离线检索
-│   │   ├── llm.py         # Ollama 本地模型客户端
-│   │   ├── engine.py      # 编排引擎
-│   │   └── daemon.py      # 无人值守守护 + 计划任务
-│   ├── cli.py             # 命令行入口
-│   ├── desktop.py         # PySide6 桌面端
-│   └── main.py            # 统一入口
-├── kb/                    # 离线故障处置 SOP
-├── scripts/               # 启动与部署脚本
-├── tests/                 # 单元测试
-├── config.json            # 配置文件
-└── requirements.txt
-```
+| 你想做什么 | 运行哪个脚本 |
+|---|---|
+| **打开桌面端**（对话窗口 + 巡检 + 工具） | `scripts\start.bat` |
+| **启动 API 服务**（接入 harness） | `scripts\start-api.bat` |
+| **无人值守后台巡检** | `scripts\start-daemon.bat` |
+| **命令行对话** | `scripts\cli.bat chat` |
+| **命令行巡检** | `scripts\cli.bat patrol` |
 
 ## 快速开始
 
@@ -70,76 +49,125 @@ Chunxiao-flash/
 
 - Windows 10/11
 - Python 3.10+（安装时勾选 Add to PATH）
-- 可选：Ollama（用于模型增强，约需额外 3GB 空间）
+- 可选：Ollama + qwen2.5:3b（用于完整 Agent 对话和工具调用）
 
 ### 安装
 
-1. 克隆仓库到 D 盘：
-   ```bat
-   git clone https://github.com/lin612320/Chunxiao-flash.git D:\Chunxiao-flash
-   cd /d D:\Chunxiao-flash
-   ```
-2. 首次部署（需联网一次，安装依赖、可选拉取模型）：
-   ```bat
-   scripts\setup.bat
-   ```
-
-### 使用
-
 ```bat
-scripts\start.bat          :: 启动桌面端
-scripts\start-daemon.bat   :: 前台运行无人值守守护
-scripts\cli.bat patrol     :: 立即巡检一次（自动修复 L1）
-scripts\cli.bat patrol --no-fix   :: 只巡检不修复
-scripts\cli.bat diagnose 电脑连不上网    :: 诊断症状
-scripts\cli.bat tools      :: 列出所有工具
-scripts\cli.bat call flush_dns   :: 直接调用工具
-scripts\cli.bat status     :: 查看系统状态
+git clone https://github.com/lin612320/Chunxiao-flash.git D:\Chunxiao-flash
+cd /d D:\Chunxiao-flash
+scripts\setup.bat        :: 首次部署，需联网一次装依赖
 ```
 
-开机自启（需管理员身份）：
-```bat
-scripts\cli.bat service install
+### 使用对话窗口
+
+双击 `scripts\start.bat`，在「💬 对话」页签直接描述问题：
+
+```
+你: 我连不上网了，网页打不开但微信能用
+
+🤖 Chunxiao:
+  ⚙ 调用工具 dns_resolve（READ）
+     ✓ DNS 解析: 失败
+  ⚙ 调用工具 flush_dns（L1）
+     ✓ DNS 缓存已刷新
+
+---
+我已经帮你刷新了 DNS 缓存。刚检测到域名解析失败，这通常能恢复。
+如果还不行，告诉我具体情况，我继续排查。
 ```
 
-### 配置
+工具调用过程全部以符号显示，你能清楚看到 Agent 做了什么。
 
-编辑 `config.json`：
+### 命令行对话
 
-- `daemon.interval_seconds`：巡检间隔（默认 300 秒）
-- `daemon.auto_fix_safe`：是否自动修复 L1（默认 true）
-- `safety.auto_whitelist`：允许自动执行的 L1 工具白名单
-- `safety.max_auto_fixes_per_run`：单次巡检最多修复数（默认 3）
-- `safety.cooldown_minutes`：同一工具冷却时间（默认 15 分钟）
-- `model.primary`：本地模型名（如 `qwen2.5:3b`）
-
-## 关于本地模型
-
-推荐配置（在 Ollama 中）：
 ```bat
-ollama pull qwen2.5:3b      :: 主力模型，约 2GB
-ollama pull qwen2.5:0.5b    :: 极速模型，约 400MB
+scripts\cli.bat chat
 ```
 
-模型在本项目中的职责**仅限于**：识别复杂症状并选择工具。它不直接输出执行命令，参数全部由程序校验后才可能执行。这样即使小模型判断错误，也不会真的破坏系统。
+## 接入 harness（API）
 
-如果你不安装 Ollama，系统在 `model_available: false` 状态下依然完整可用——规则引擎覆盖 DNS 失败、网关不通、服务停止、磁盘不足、Winsock 异常、系统文件错误等常见故障。
+启动 API：
+```bat
+scripts\start-api.bat
+```
+
+然后在任意支持 OpenAI 兼容接口的软件中配置：
+
+```
+API Base URL:  http://127.0.0.1:8000/v1
+API Key:       chunxiao （任意非空字符串）
+Model:         chunxiao-flash
+```
+
+模型 ID：`chunxiao-flash`（3B）/ `chunxiao-flash-fast`（1B）
+
+详细的 Qoder / dsh / WorkBuddy / Python / curl 配置示例见 **[docs/API.md](docs/API.md)**。
+
+API 端点：
+- `GET /v1/models`
+- `POST /v1/chat/completions`（支持 stream）
+- `GET /v1/chunxiao/tools`
+- `POST /v1/chunxiao/patrol`
+- `GET /health`
+
+## 本地模型（可选但推荐）
+
+安装 Ollama 后拉取模型：
+```bat
+ollama pull qwen2.5:3b      :: 主力，约 2GB
+ollama pull qwen2.5:0.5b    :: 极速，约 400MB
+```
+
+模型在这里的职责：理解复杂症状、选择工具、生成自然语言回复。**它不直接执行危险操作**——工具参数由程序校验，L2/L3 需确认。
+
+模型存储可定向到 D 盘（避免占用 C 盘）：
+```bat
+setx OLLAMA_MODELS D:\Chunxiao-flash\models
+```
+
+## 目录结构
+
+```
+Chunxiao-flash/
+├── app/
+│   ├── core/
+│   │   ├── config.py      # 配置
+│   │   ├── logger.py      # 审计日志
+│   │   ├── tools.py       # 工具注册表（分级命令）
+│   │   ├── rules.py       # 规则引擎（兜底核心）
+│   │   ├── rag.py         # BM25 离线检索
+│   │   ├── llm.py         # Ollama 客户端（tool calling）
+│   │   ├── agent.py       # ReAct Agent 引擎
+│   │   ├── engine.py      # 巡检编排
+│   │   └── daemon.py      # 无人值守守护
+│   ├── api/server.py      # OpenAI 兼容 API 服务器
+│   ├── cli.py             # 命令行入口
+│   ├── desktop.py         # 桌面端（对话窗口）
+│   └── main.py            # 统一入口
+├── kb/                    # 离线故障处置 SOP
+├── docs/API.md            # API 接入指南
+├── scripts/               # 启动与部署脚本
+├── tests/                 # 单元测试
+└── config.json
+```
 
 ## 能处理 / 不能处理
 
 **能处理**：DNS 故障、IP 获取失败、网络服务停止、磁盘临时文件清理、系统文件扫描、Winsock 重置（需确认）、基于事件日志的常见错误诊断。
 
-**不能处理**：硬件物理损坏、开不了机（系统未启动则本程序无法运行）、需要联网下载驱动的场景、复杂的第三方软件冲突。
+**不能处理**：硬件物理损坏、开不了机（系统未启动则本程序无法运行）、需要联网下载驱动的场景、复杂第三方软件冲突。
 
-遇到无法处理的情况，系统会明确告知并给出人工处置建议，不会强行修复。
+遇到无法处理的情况，系统会明确告知并给出人工建议，不强行修复。
 
 ## 测试
 
 ```bat
 python tests\test_core.py
+python tests\test_agent_api.py
 ```
 
-测试用 mock 隔离了系统命令，验证规则匹配、安全分级、模型降级等核心逻辑。
+测试用 mock 隔离了系统命令和模型，验证规则匹配、安全分级、Agent 工具循环、模型降级等核心逻辑。
 
 ## 许可证
 

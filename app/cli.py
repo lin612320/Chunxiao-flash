@@ -81,6 +81,38 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_api(args: argparse.Namespace) -> int:
+    from .api.server import run as api_run
+    return api_run(args.host, args.port)
+
+
+def cmd_chat(args: argparse.Namespace) -> int:
+    """命令行对话模式，展示工具调用符号轨迹。"""
+    from .core.agent import Agent
+    agent = Agent()
+    print("Chunxiao-flash Agent 对话模式。输入 exit 退出。\n")
+    while True:
+        try:
+            text = input("你: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if text.lower() in ("exit", "quit", "bye"):
+            break
+        if not text:
+            continue
+        reply = agent.chat(text)
+        for ev in reply.trace:
+            if ev.kind == "tool":
+                print(f"  {ev.symbol} {ev.text}")
+            elif ev.kind == "result":
+                print(f"     {ev.symbol} {ev.text}")
+            elif ev.kind == "confirm":
+                print(f"  {ev.symbol} {ev.text}")
+        print(f"\nChunxiao: {reply.text}\n")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="chunxiao-flash",
@@ -112,6 +144,13 @@ def build_parser() -> argparse.ArgumentParser:
     ps.set_defaults(func=cmd_service)
 
     sub.add_parser("status", help="查看系统整体状态").set_defaults(func=cmd_status)
+
+    pa = sub.add_parser("api", help="启动 OpenAI 兼容 API 服务器")
+    pa.add_argument("--host", default="127.0.0.1")
+    pa.add_argument("--port", type=int, default=8000)
+    pa.set_defaults(func=cmd_api)
+
+    sub.add_parser("chat", help="进入命令行对话模式").set_defaults(func=cmd_chat)
     return p
 
 
